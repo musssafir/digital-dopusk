@@ -59,7 +59,15 @@
                         <tr>
                             <td>{{ item.title }}</td>
                             <td>{{ item.department }}</td>
-                            <td>{{ item.status }}</td>
+                            <td>
+                                {{ item.status }}
+
+                                {% if item.comment %}
+                                    <div class="text-danger small mt-2">
+                                        Причина: {{ item.comment }}
+                                    </div>
+                                {% endif %}
+                            </td>
                             <td>
                                 <form method="post"
                                       action="{% url 'upload_document' item.id %}"
@@ -89,6 +97,88 @@
                         {% endfor %}
                     </tbody>
                 </table>
+
+            {% endif %}
+
+            {% if role == 'Сотрудник отдела' %}
+
+                <h5 class="mt-4">Документы на проверку</h5>
+
+                <table class="table table-bordered mt-3">
+                    <thead>
+                        <tr>
+                            <th>Сварщик</th>
+                            <th>Требование</th>
+                            <th>Статус</th>
+                            <th>Дата загрузки</th>
+                            <th>Файл</th>
+                            <th>Проверка</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for document in department_documents %}
+                        <tr>
+                            <td>{{ document.welder.username }}</td>
+                            <td>{{ document.requirement.title }}</td>
+                            <td>{{ document.get_status_display }}</td>
+                            <td>{{ document.uploaded_at|date:"d.m.Y H:i" }}</td>
+
+                            <td>
+                                <a href="{% url 'download_document' document.id %}"
+                                   class="btn btn-outline-primary btn-sm">
+                                    Скачать
+                                </a>
+                            </td>
+
+                            <td>
+                                {% if document.status == 'pending' %}
+
+                                    <form method="post"
+                                          action="{% url 'review_document' document.id %}">
+
+                                        {% csrf_token %}
+
+                                        <button type="submit"
+                                                name="decision"
+                                                value="approved"
+                                                class="btn btn-success btn-sm mb-2">
+                                            Подтвердить
+                                        </button>
+
+                                        <textarea name="comment"
+                                                  class="form-control form-control-sm mb-2"
+                                                  placeholder="Причина отклонения"
+                                                  rows="2"></textarea>
+
+                                        <button type="submit"
+                                                name="decision"
+                                                value="rejected"
+                                                class="btn btn-danger btn-sm">
+                                            Отклонить
+                                        </button>
+
+                                    </form>
+
+                                {% else %}
+
+                                    <span class="text-muted">
+                                        Проверено
+                                    </span>
+
+                                {% endif %}
+                            </td>
+                        </tr>
+
+                        {% empty %}
+                        <tr>
+                            <td colspan="6" class="text-center">
+                                Документов пока нет
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+
 
             {% endif %}
 

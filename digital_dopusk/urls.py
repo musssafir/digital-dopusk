@@ -30,4 +30,16 @@ urlpatterns = [
         name='upload_document'
     ),
 
+    path(
+        'document/<int:document_id>/download/',
+        views.download_document,
+        name='download_document'
+    ),
+
+    path(
+        'document/<int:document_id>/review/',
+        views.review_document,
+        name='review_document'
+    ),
+
 ]

@@ -5,7 +5,8 @@ from django.shortcuts import redirect, render
 from django.contrib import messages
 from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_POST
-
+from django.http import FileResponse, Http404
+from django.views.decorators.http import require_GET
 from .models import Department, Requirement, Document
 
 @login_required
@@ -38,14 +39,26 @@ def dashboard(request):
                 'department': requirement.department.name,
                 'status': document.get_status_display()
                 if document else 'Не загружен',
+                'comment': document.comment
+                if document and document.status == 'rejected'
+                else '',
             })
 
+
     # Сотрудник отдела
+
     elif (
-        user.groups.filter(name='Сотрудники отделов').exists()
-        and Department.objects.filter(employee=user).exists()
+            user.groups.filter(name='Сотрудники отделов').exists()
+            and Department.objects.filter(employee=user).exists()
     ):
         role = 'Сотрудник отдела'
+
+        department = Department.objects.get(employee=user)
+
+        department_documents = Document.objects.filter(
+            requirement__department=department
+        ).select_related('welder', 'requirement')
+
 
     else:
         return HttpResponseForbidden('Доступ запрещён')
@@ -54,8 +67,9 @@ def dashboard(request):
         'role': role,
         'requirement_list': requirement_list
         if role == 'Сварщик' else [],
+        'department_documents': department_documents
+        if role == 'Сотрудник отдела' else [],
     })
-
 
 @login_required
 @require_POST
@@ -102,5 +116,96 @@ def upload_document(request, requirement_id):
     )
 
     messages.success(request, 'Документ отправлен на проверку')
+
+    return redirect('dashboard')
+
+
+@login_required
+@require_GET
+def download_document(request, document_id):
+    document = get_object_or_404(Document, id=document_id)
+    user = request.user
+
+    # Проверяем права доступа
+    is_admin = user.is_superuser
+
+    is_owner = document.welder_id == user.id
+
+    is_employee = (
+        user.groups.filter(
+            name='Сотрудники отделов'
+        ).exists()
+        and Department.objects.filter(
+            employee=user,
+            id=document.requirement.department_id
+        ).exists()
+    )
+
+    if not (is_admin or is_owner or is_employee):
+        return HttpResponseForbidden('Доступ запрещён')
+
+    # Проверяем наличие файла
+    if not document.file:
+        raise Http404('Файл не найден')
+
+    # Отправляем файл пользователю
+    try:
+        return FileResponse(
+            document.file.open('rb'),
+            as_attachment=True
+        )
+    except OSError:
+        raise Http404('Файл не найден')
+
+
+@login_required
+@require_POST
+def review_document(request, document_id):
+    document = get_object_or_404(Document, id=document_id)
+    user = request.user
+
+    # Проверяем права сотрудника
+    is_employee = (
+        user.groups.filter(
+            name='Сотрудники отделов'
+        ).exists()
+        and Department.objects.filter(
+            employee=user,
+            id=document.requirement.department_id
+        ).exists()
+    )
+
+    if not (user.is_superuser or is_employee):
+        return HttpResponseForbidden('Доступ запрещён')
+
+    # Проверяем текущий статус
+    if document.status != 'pending':
+        messages.error(request, 'Документ уже проверен')
+        return redirect('dashboard')
+
+    decision = request.POST.get('decision')
+    comment = request.POST.get('comment', '').strip()
+
+    if decision == 'approved':
+        document.status = 'approved'
+        document.comment = ''
+        messages.success(request, 'Документ подтверждён')
+
+    elif decision == 'rejected':
+        if not comment:
+            messages.error(request, 'Укажите причину отклонения')
+            return redirect('dashboard')
+
+        document.status = 'rejected'
+        document.comment = comment
+        messages.success(request, 'Документ отклонён')
+
+    else:
+        messages.error(request, 'Неверное действие')
+        return redirect('dashboard')
+
+    # Сохраняем результат проверки
+    document.reviewer = user
+    document.save()
 
     return redirect('dashboard')
