@@ -33,6 +33,65 @@
             <p>Пользователь: {{ user.username }}</p>
             <p>Роль: {{ role }}</p>
 
+            {% if messages %}
+                {% for message in messages %}
+                    <div class="alert alert-info">
+                        {{ message }}
+                    </div>
+                {% endfor %}
+            {% endif %}
+
+            {% if role == 'Сварщик' %}
+
+                <h5 class="mt-4">Требования для допуска</h5>
+
+                <table class="table table-bordered mt-3">
+                    <thead>
+                        <tr>
+                            <th>Требование</th>
+                            <th>Ответственный отдел</th>
+                            <th>Статус</th>
+                            <th>Документ</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for item in requirement_list %}
+                        <tr>
+                            <td>{{ item.title }}</td>
+                            <td>{{ item.department }}</td>
+                            <td>{{ item.status }}</td>
+                            <td>
+                                <form method="post"
+                                      action="{% url 'upload_document' item.id %}"
+                                      enctype="multipart/form-data">
+
+                                    {% csrf_token %}
+
+                                    <input type="file"
+                                           name="file"
+                                           class="form-control form-control-sm mb-2"
+                                           accept=".pdf,.jpg,.jpeg,.png"
+                                           required>
+
+                                    <button type="submit"
+                                            class="btn btn-primary btn-sm">
+                                        Загрузить
+                                    </button>
+                                </form>
+                            </td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="4" class="text-center">
+                                Требования отсутствуют
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+
+            {% endif %}
+
         </div>
     </div>
 </div>

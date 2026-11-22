@@ -23,4 +23,11 @@ urlpatterns = [
     ),
 
     path('dashboard/', views.dashboard, name='dashboard'),
+
+    path(
+        'upload/<int:requirement_id>/',
+        views.upload_document,
+        name='upload_document'
+    ),
+
 ]
