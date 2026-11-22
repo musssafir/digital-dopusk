@@ -43,6 +43,39 @@
 
             {% if role == 'Сварщик' %}
 
+            <div class="card mb-4">
+                <div class="card-body">
+
+                    <h5>Статус допуска к работе</h5>
+
+                    {% if is_admitted %}
+                        <div class="alert alert-success mt-3">
+                            Допущен к работе
+                        </div>
+                    {% else %}
+                        <div class="alert alert-danger mt-3">
+                            Не допущен к работе
+                        </div>
+                    {% endif %}
+
+                    <p class="mb-2">
+                        Подтверждено требований:
+                        {{ approved_documents }} из {{ total_requirements }}
+                    </p>
+
+                    <div class="progress">
+                        <div class="progress-bar"
+                             role="progressbar"
+                             style="width: {% widthratio approved_documents total_requirements 100 %}%"
+                             aria-valuenow="{{ approved_documents }}"
+                             aria-valuemin="0"
+                             aria-valuemax="{{ total_requirements }}">
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+
                 <h5 class="mt-4">Требования для допуска</h5>
 
                 <table class="table table-bordered mt-3">

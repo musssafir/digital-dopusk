@@ -44,6 +44,21 @@ def dashboard(request):
                 else '',
             })
 
+        # Автоматическое определение допуска
+        total_requirements = requirements.count()
+
+        approved_documents = Document.objects.filter(
+            welder=user,
+            status='approved',
+            requirement__in=requirements
+        ).count()
+
+        is_admitted = (
+                total_requirements > 0
+                and approved_documents == total_requirements
+        )
+
+
 
     # Сотрудник отдела
 
@@ -69,7 +84,14 @@ def dashboard(request):
         if role == 'Сварщик' else [],
         'department_documents': department_documents
         if role == 'Сотрудник отдела' else [],
+        'is_admitted': is_admitted
+        if role == 'Сварщик' else False,
+        'approved_documents': approved_documents
+        if role == 'Сварщик' else 0,
+        'total_requirements': total_requirements
+        if role == 'Сварщик' else 0,
     })
+
 
 @login_required
 @require_POST
