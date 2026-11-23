@@ -13,7 +13,7 @@
 body {
     background-color: var(--background);
     color: var(--text-color);
-    font-family: Arial, sans-serif;
+    font-family: system-ui, sans-serif;
     min-height: 100vh;
 }
 
@@ -21,6 +21,14 @@ body {
 .app-navbar {
     background-color: var(--primary-dark);
     padding: 15px 0;
+}
+
+.app-navbar .container {
+    gap: .75rem;
+}
+
+.app-navbar-account {
+    min-width: 0;
 }
 
 .app-navbar .navbar-brand {
@@ -31,7 +39,7 @@ body {
 
 /* Основное содержимое */
 .main-content {
-    padding-top: 35px;
+    padding-top: 36px;
     padding-bottom: 50px;
 }
 
@@ -52,12 +60,14 @@ body {
 /* Заголовки */
 .page-title {
     color: var(--primary-dark);
-    font-weight: 600;
+    font-size: clamp(1.5rem, 3vw, 2.125rem);
+    font-weight: 700;
     margin-bottom: 8px;
 }
 
 .section-title {
     color: var(--primary-dark);
+    font-size: 1.25rem;
     font-weight: 600;
     margin-bottom: 20px;
 }
@@ -76,6 +86,13 @@ body {
     border-color: var(--primary-blue);
 }
 
+.btn-outline-primary {
+    --bs-btn-color: var(--primary-blue);
+    --bs-btn-border-color: var(--primary-blue);
+    --bs-btn-hover-bg: var(--primary-blue);
+    --bs-btn-hover-border-color: var(--primary-blue);
+}
+
 .btn-primary:hover {
     background-color: #1D4ED8;
     border-color: #1D4ED8;
@@ -87,8 +104,37 @@ body {
     border: 1px solid var(--border-color);
     border-radius: 12px;
     padding: 22px;
-    margin-bottom: 16px;
+    min-width: 0;
     transition: box-shadow 0.2s ease;
+}
+
+.requirements-grid,
+.status-filters {
+    display: grid;
+    gap: 1rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.grid-full-width {
+    grid-column: 1 / -1;
+}
+
+.requirement-title {
+    color: var(--primary-dark);
+    font-size: 1.0625rem;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+}
+
+.document-meta {
+    background: var(--background);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: .75rem;
+}
+
+.admission-card {
+    border-top: 3px solid var(--primary-blue);
 }
 
 .requirement-card:hover {
@@ -100,7 +146,7 @@ body {
     display: inline-block;
     padding: 6px 12px;
     border-radius: 6px;
-    font-size: 13px;
+    font-size: .875rem;
     font-weight: 600;
 }
 
@@ -122,6 +168,41 @@ body {
 .status-empty {
     color: #475569;
     background-color: #E2E8F0;
+}
+
+.status-filters {
+    gap: .75rem;
+}
+
+.status-filter {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .25rem .75rem;
+    padding: .75rem;
+    border: 2px solid transparent;
+    border-radius: 10px;
+    font-size: .875rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.status-filter strong {
+    font-size: 1.125rem;
+}
+
+.status-filter:hover,
+.status-filter.is-selected {
+    border-color: currentColor;
+}
+
+.status-filter:focus-visible,
+.review-toggle:focus-visible,
+.document-table-frame .table-responsive:focus-visible {
+    outline: 2px solid var(--primary-blue);
+    outline-offset: -2px;
 }
 
 /* Прогресс допуска */
@@ -153,15 +234,62 @@ body {
     padding: 14px;
 }
 
+.document-table-frame.app-card {
+    padding: 0;
+    overflow: hidden;
+}
+
+.document-table {
+    min-width: 46rem;
+    font-size: .875rem;
+    --bs-table-border-color: var(--border-color);
+}
+
+.document-table th {
+    white-space: nowrap;
+}
+
+.document-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+.document-table td:nth-child(-n+2) {
+    max-width: 14rem;
+    overflow-wrap: anywhere;
+}
+
+.document-table td:last-child {
+    width: 13rem;
+}
+
+.review-toggle {
+    color: var(--primary-blue);
+    font-weight: 600;
+    cursor: pointer;
+}
+
 /* Поля форм */
-.form-control {
+.form-control,
+.form-select {
     border-radius: 8px;
     border-color: #CBD5E1;
 }
 
-.form-control:focus {
+.form-control:focus,
+.form-select:focus {
     border-color: var(--primary-blue);
     box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.login-card {
+    width: 100%;
+    max-width: 28rem;
+    margin: clamp(1rem, 7vw, 5rem) auto 0;
+    padding: clamp(1.25rem, 5vw, 2rem);
+}
+
+.login-card .page-title {
+    font-size: clamp(1.5rem, 4vw, 1.875rem);
 }
 
 /* Анимация появления сообщений */
@@ -193,8 +321,14 @@ body {
         padding: 16px;
     }
 
-    .page-title {
-        font-size: 24px;
+    .requirements-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (min-width: 992px) {
+    .status-filters {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
     }
 }
 

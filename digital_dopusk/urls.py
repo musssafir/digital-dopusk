@@ -23,6 +23,7 @@ urlpatterns = [
     ),
 
     path('dashboard/', views.dashboard, name='dashboard'),
+    path('verify/<uuid:token>/', views.verify_admission, name='verify_admission'),
 
     path(
         'upload/<int:requirement_id>/',

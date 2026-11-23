@@ -27,14 +27,14 @@
 <nav class="navbar app-navbar">
     <div class="container">
 
-        <span class="navbar-brand">
+        <span class="navbar-brand me-0">
             Цифровой допуск
         </span>
 
-        {% if user.is_authenticated %}
-        <div class="d-flex align-items-center gap-3">
+        {% if user.is_authenticated and not public_check %}
+        <div class="app-navbar-account d-flex align-items-center flex-wrap gap-2">
 
-            <span class="text-white small">
+            <span class="text-white small text-break">
                 {{ user.get_full_name|default:user.username }}
             </span>
 
@@ -56,7 +56,7 @@
 
 <main class="container main-content">
 
-    {% if messages %}
+    {% if messages and not public_check %}
         {% for message in messages %}
             <div class="alert
                 {% if message.tags == 'error' %}
@@ -66,7 +66,7 @@
                 {% else %}
                     alert-info
                 {% endif %}">
-                {{ message }}
+                <div role="{% if message.tags == 'error' %}alert{% else %}status{% endif %}">{{ message }}</div>
             </div>
         {% endfor %}
     {% endif %}

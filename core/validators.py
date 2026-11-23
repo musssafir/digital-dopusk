@@ -5,6 +5,12 @@ from django.core.exceptions import ValidationError
 
 
 MAX_DOCUMENT_SIZE = 5 * 1024 * 1024
+DOCUMENT_CONTENT_TYPES = {
+    '.pdf': 'application/pdf',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.png': 'image/png',
+}
 PNG_HEADER = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'
 PNG_END = b'\x00\x00\x00\x00IEND\xaeB\x60\x82'
 
@@ -16,7 +22,7 @@ def validate_document_file(uploaded_file):
         raise ValidationError('Размер файла не должен превышать 5 МБ')
 
     extension = Path(uploaded_file.name).suffix.lower()
-    if extension not in ('.pdf', '.jpg', '.jpeg', '.png'):
+    if extension not in DOCUMENT_CONTENT_TYPES:
         raise ValidationError('Допустимы только PDF, JPG, JPEG и PNG')
 
     try:
@@ -46,3 +52,5 @@ def validate_document_file(uploaded_file):
 
     if not valid:
         raise ValidationError('Содержимое файла не соответствует его формату')
+
+    return DOCUMENT_CONTENT_TYPES[extension]

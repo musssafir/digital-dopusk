@@ -2,6 +2,8 @@ from base64 import b64decode
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from urllib.parse import urlencode
+from uuid import uuid4
 
 from django.contrib.auth.models import Group, User
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -9,7 +11,7 @@ from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils.crypto import constant_time_compare
 
-from .models import Department, Document, Requirement
+from .models import Department, Document, Requirement, WelderVerification
 from .validators import MAX_DOCUMENT_SIZE, validate_document_file
 
 
@@ -102,6 +104,27 @@ class DocumentWorkflowTests(TestCase):
         self.assertCountEqual(response.context['department_documents'], [first, second])
         self.assertContains(response, f'name="version" value="{second.review_version}"')
 
+    def test_employee_status_filters_keep_totals_scoped_to_assigned_departments(self):
+        pending = self.upload_document(self.first)
+        approved = self.upload_document(self.second)
+        self.upload_document(self.third)
+        self.review(approved)
+
+        dashboard = reverse('dashboard')
+        response = self.reviewer.get(dashboard, {'status': 'approved'})
+        self.assertEqual(list(response.context['department_documents']), [approved])
+        self.assertEqual(
+            {status['code']: status['count'] for status in response.context['document_statuses']},
+            {'pending': 1, 'approved': 1, 'rejected': 0},
+        )
+        self.assertContains(response, 'aria-current="page"', count=1)
+        self.assertContains(response, reverse('download_document', args=[approved.pk]) + '?preview=1')
+
+        response = self.reviewer.get(dashboard, {'status': 'rejected'})
+        self.assertContains(response, 'Документов с этим статусом нет')
+        response = self.reviewer.get(dashboard, {'status': 'invalid'})
+        self.assertCountEqual(response.context['department_documents'], [pending, approved])
+
     def test_role_and_department_permissions(self):
         document = self.upload_document()
         upload_url = reverse('upload_document', args=[self.first.pk])
@@ -141,6 +164,111 @@ class DocumentWorkflowTests(TestCase):
 
         self.welder.groups.clear()
         self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_welder_can_view_uploaded_document_in_every_status(self):
+        filename = 'inspection-report.pdf'
+        self.upload(name=filename)
+        document = Document.objects.get(welder=self.welder, requirement=self.first)
+        preview_url = reverse('download_document', args=[document.pk]) + '?preview=1'
+
+        for status in ('pending', 'rejected', 'approved'):
+            with self.subTest(status=status):
+                if status != 'pending':
+                    self.review(document, status, 'Повторная проверка')
+                    document.refresh_from_db()
+                self.assertEqual(document.status, status)
+
+                dashboard = self.client.get(reverse('dashboard'))
+                self.assertContains(dashboard, filename)
+                self.assertContains(dashboard, document.uploaded_at.strftime('%d.%m.%Y %H:%M'))
+                self.assertContains(dashboard, f'href="{preview_url}"')
+                self.assertContains(dashboard, 'target="_blank" rel="noopener"')
+                self.assertContains(dashboard, 'Просмотреть документ')
+                if status == 'approved':
+                    self.assertNotContains(dashboard, f'id="file-{self.first.pk}"')
+                else:
+                    self.assertContains(dashboard, f'id="file-{self.first.pk}"')
+
+                response = self.client.get(preview_url)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response['Content-Disposition'], f'inline; filename="{filename}"')
+                self.assertEqual(response['Content-Type'], 'application/pdf')
+                self.assertEqual(response['X-Content-Type-Options'], 'nosniff')
+                self.assertIn('no-store', response['Cache-Control'])
+                self.assertEqual(b''.join(response.streaming_content), PDF)
+                response.close()
+
+    def test_preview_serves_jpeg_and_png_inline(self):
+        for name, content, content_type in (
+            ('scan.JPG', JPEG, 'image/jpeg'),
+            ('scan.jpeg', JPEG, 'image/jpeg'),
+            ('scan.png', PNG, 'image/png'),
+        ):
+            with self.subTest(name=name):
+                self.upload(name=name, content=content)
+                document = Document.objects.get(welder=self.welder, requirement=self.first)
+                url = reverse('download_document', args=[document.pk])
+                response = self.client.get(url, {'preview': '1'})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response['Content-Disposition'], f'inline; filename="{name}"')
+                self.assertEqual(response['Content-Type'], content_type)
+                self.assertEqual(b''.join(response.streaming_content), content)
+                response.close()
+
+    def test_preview_denies_anonymous_users_and_other_welders(self):
+        document = self.upload_document()
+        url = reverse('download_document', args=[document.pk]) + '?preview=1'
+        anonymous = Client()
+        login_url = f"{reverse('login')}?{urlencode({'next': url})}"
+        self.assertRedirects(anonymous.get(url), login_url)
+        self.assertEqual(anonymous.get(document.file.url).status_code, 404)
+
+        other = Client()
+        other.force_login(self.other_welder)
+        self.assertEqual(other.get(url).status_code, 403)
+        self.assertNotContains(other.get(reverse('dashboard')), url)
+
+    def test_employee_can_preview_only_documents_from_assigned_departments(self):
+        assigned = self.upload_document(self.second)
+        outside = self.upload_document(self.third)
+
+        response = self.reviewer.get(reverse('download_document', args=[assigned.pk]), {'preview': '1'})
+        self.assertTrue(response['Content-Disposition'].startswith('inline;'))
+        self.assertEqual(b''.join(response.streaming_content), PDF)
+        response.close()
+        response = self.reviewer.get(reverse('download_document', args=[outside.pk]), {'preview': '1'})
+        self.assertEqual(response.status_code, 403)
+
+    def test_login_shows_error_and_preserves_protected_preview_destination(self):
+        document = self.upload_document()
+        destination = reverse('download_document', args=[document.pk]) + '?preview=1'
+        login = reverse('login')
+        anonymous = Client()
+        failed = anonymous.post(login, {
+            'username': self.welder.username, 'password': 'wrong-password', 'next': destination,
+        })
+        self.assertContains(failed, 'Проверьте логин и пароль')
+        self.assertContains(failed, 'for="id_username"')
+        self.assertContains(failed, 'for="id_password"')
+        self.assertContains(failed, f'name="next" value="{destination}"')
+        response = anonymous.post(login, {
+            'username': self.welder.username, 'password': 'test-password', 'next': destination,
+        })
+        self.assertRedirects(response, destination, fetch_redirect_response=False)
+
+    def test_preview_does_not_render_invalid_legacy_file_inline(self):
+        document = self.upload_document()
+        content = b'<html><body>Not a PDF</body></html>'
+        Path(document.file.path).write_bytes(content)
+
+        response = self.client.get(
+            reverse('download_document', args=[document.pk]), {'preview': '1'},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response['Content-Disposition'].startswith('attachment;'))
+        self.assertEqual(response['Content-Type'], 'application/octet-stream')
+        self.assertEqual(b''.join(response.streaming_content), content)
+        response.close()
 
     def test_replacement_of_pending_and_rejected_document(self):
         document = self.upload_document()
@@ -200,6 +328,101 @@ class DocumentWorkflowTests(TestCase):
         self.assertEqual(document.comment, 'Нечитаемый скан')
         self.assertEqual(document.uploaded_at, original_date)
         self.assertContains(self.client.get(reverse('dashboard')), 'Нечитаемый скан')
+
+    def test_employee_can_change_both_decisions_and_edit_comment(self):
+        document = self.upload_document(self.second)
+        self.review(document, comment='Проверен оригинал')
+        document.refresh_from_db()
+        self.assertEqual(document.status, 'approved')
+        self.assertEqual(document.comment, 'Проверен оригинал')
+        response = self.reviewer.get(reverse('dashboard'))
+        self.assertContains(response, 'Изменить решение')
+        self.assertContains(response, 'value="approved" selected')
+        self.assertContains(response, 'Проверен оригинал')
+
+        self.review(document, 'rejected', '  ')
+        document.refresh_from_db()
+        self.assertEqual(document.status, 'approved')
+        self.assertEqual(document.comment, 'Проверен оригинал')
+
+        self.review(document, 'rejected', 'Требуется оригинал')
+        document.refresh_from_db()
+        self.assertEqual(document.status, 'rejected')
+        self.assertEqual(document.comment, 'Требуется оригинал')
+        self.review(document, 'rejected', 'Уточнённая причина')
+        document.refresh_from_db()
+        self.assertEqual(document.comment, 'Уточнённая причина')
+        self.assertContains(self.client.get(reverse('dashboard')), 'Уточнённая причина')
+
+        self.review(document)
+        document.refresh_from_db()
+        self.assertEqual(document.status, 'approved')
+        self.assertEqual(document.comment, '')
+        self.assertEqual(document.reviewer, self.employee)
+
+    def test_decision_edit_rejects_unauthorized_users_and_preserves_file_and_date(self):
+        document = self.upload_document()
+        self.review(document)
+        document.refresh_from_db()
+        file_name = document.file.name
+        uploaded_at = document.uploaded_at
+
+        for client in (self.client, self._other_department_client()):
+            with self.subTest(client=client):
+                response = self.review(document, 'rejected', 'Причина', client=client)
+                self.assertEqual(response.status_code, 403)
+        document.refresh_from_db()
+        self.assertEqual(document.status, 'approved')
+
+        response = self.reviewer.post(reverse('review_document', args=[document.pk]), {
+            'version': document.review_version,
+            'decision': 'rejected',
+            'comment': 'Требуется новый скан',
+            'file': SimpleUploadedFile('replacement.pdf', PDF + b' '),
+            'uploaded_at': '1999-01-01',
+        })
+        self.assertRedirects(response, reverse('dashboard'))
+        document.refresh_from_db()
+        self.assertEqual(document.status, 'rejected')
+        self.assertEqual(document.uploaded_at, uploaded_at)
+        self.assertEqual(document.file.name, file_name)
+        self.assertEqual(Path(document.file.path).read_bytes(), PDF)
+        self.assertEqual(list(self.media_root.rglob('*.pdf')), [Path(document.file.path)])
+
+    def test_edit_from_stale_decision_does_not_override_new_comment(self):
+        document = self.upload_document()
+        self.review(document, 'rejected', 'Первоначальная причина')
+        stale = Document.objects.get(pk=document.pk)
+        self.review(stale, 'rejected', 'Уточнённая причина')
+
+        self.review(stale)
+        stale.refresh_from_db()
+        self.assertEqual(stale.status, 'rejected')
+        self.assertEqual(stale.comment, 'Уточнённая причина')
+
+    def test_rejected_version_cannot_be_approved_after_replacement(self):
+        document = self.upload_document()
+        self.review(document, 'rejected', 'Нужен другой скан')
+        document.refresh_from_db()
+        replacement = self.upload_document()
+
+        self.review(document)
+        replacement.refresh_from_db()
+        self.assertEqual(replacement.status, 'pending')
+        self.assertIsNone(replacement.reviewer)
+
+    def test_welder_sees_preview_only_for_files_that_can_be_uploaded(self):
+        document = self.upload_document(self.first)
+        self.review(document)
+        rejected = self.upload_document(self.second)
+        self.review(rejected, 'rejected', 'Требуется замена')
+
+        response = self.client.get(reverse('dashboard'))
+        self.assertNotContains(response, f'id="file-{self.first.pk}"')
+        self.assertContains(response, f'id="file-{self.second.pk}"')
+        self.assertContains(response, f'id="file-{self.third.pk}"')
+        self.assertContains(response, 'accept=".pdf,.jpg,.jpeg,.png"', count=2)
+        self.assertContains(response, 'type="application/pdf"', count=2)
 
     def test_review_from_old_page_or_without_version_is_rejected(self):
         old = self.upload_document()
@@ -300,6 +523,26 @@ class DocumentWorkflowTests(TestCase):
         self.assertTrue(response.context['is_admitted'])
         self.assertEqual(response.context['approved_documents'], 3)
 
+    def test_edited_decision_revokes_and_restores_admission(self):
+        dashboard = reverse('dashboard')
+        first = self.upload_document(self.first)
+        self.review(first)
+        self.review(self.upload_document(self.second))
+        self.review(self.upload_document(self.third), client=self._other_department_client())
+        self.assertTrue(self.client.get(dashboard).context['is_admitted'])
+
+        first.refresh_from_db()
+        self.review(first, 'rejected', 'Требуется повторная проверка')
+        response = self.client.get(dashboard)
+        self.assertFalse(response.context['is_admitted'])
+        self.assertEqual(response.context['approved_documents'], 2)
+
+        first.refresh_from_db()
+        self.review(first)
+        response = self.client.get(dashboard)
+        self.assertTrue(response.context['is_admitted'])
+        self.assertEqual(response.context['approved_documents'], 3)
+
     def _other_department_client(self):
         client = Client()
         client.force_login(self.other_employee)
@@ -310,6 +553,92 @@ class DocumentWorkflowTests(TestCase):
         response = self.client.get(reverse('dashboard'))
         self.assertFalse(response.context['is_admitted'])
         self.assertEqual(response.context['total_requirements'], 0)
+
+    def test_welders_have_distinct_persistent_random_tokens(self):
+        dashboard = reverse('dashboard')
+        first = self.client.get(dashboard)
+        token = WelderVerification.objects.get(welder=self.welder).token
+        self.assertEqual(token.version, 4)
+        self.assertEqual(self.client.get(dashboard).context['verification_url'], first.context['verification_url'])
+        self.assertContains(first, 'Проверить допуск')
+        self.assertTrue(b64decode(first.context['verification_qr']).startswith(b'\x89PNG\r\n\x1a\n'))
+
+        other = Client()
+        other.force_login(self.other_welder)
+        response = other.get(dashboard)
+        self.assertNotEqual(WelderVerification.objects.get(welder=self.other_welder).token, token)
+        self.assertNotEqual(response.context['verification_url'], first.context['verification_url'])
+        self.assertNotContains(self.reviewer.get(dashboard), 'Проверить допуск')
+
+    def test_qr_uses_the_allowed_lan_host_and_port(self):
+        host = '192.168.1.42'
+        with self.settings(ALLOWED_HOSTS=[host]):
+            response = self.client.get(reverse('dashboard'), HTTP_HOST=f'{host}:8000')
+        token = WelderVerification.objects.get(welder=self.welder).token
+        expected_url = f'http://{host}:8000' + reverse('verify_admission', args=[token])
+        self.assertEqual(response.context['verification_url'], expected_url)
+
+    def test_verification_is_public_and_discloses_only_status_and_check_time(self):
+        self.upload(name='private-medical-report.pdf')
+        document = Document.objects.get(welder=self.welder, requirement=self.first)
+        self.review(document, 'rejected', 'Конфиденциальный комментарий')
+        token = WelderVerification.objects.create(welder=self.welder).token
+        url = reverse('verify_admission', args=[token])
+
+        anonymous = Client()
+        public = anonymous.get(url)
+        self.assertContains(public, 'Цифровой допуск')
+        self.assertContains(public, 'Не допущен')
+        self.assertContains(public, '<time datetime=')
+        self.assertIn('no-store', public['Cache-Control'])
+        self.assertEqual(public['Referrer-Policy'], 'no-referrer')
+
+        download_url = reverse('download_document', args=[document.pk])
+        for response in (public, self.client.get(url)):
+            self.assertNotContains(response, 'private-medical-report.pdf')
+            self.assertNotContains(response, 'Конфиденциальный комментарий')
+            self.assertNotContains(response, self.welder.username)
+            self.assertNotContains(response, download_url)
+        attempted_preview = download_url + '?preview=1&token=' + str(token)
+        self.assertEqual(anonymous.get(attempted_preview).status_code, 302)
+        self.assertEqual(anonymous.get(document.file.url).status_code, 404)
+
+    def test_public_status_updates_without_changing_qr_after_decision_edit(self):
+        first = self.upload_document(self.first)
+        self.review(first)
+        self.review(self.upload_document(self.second))
+        self.review(self.upload_document(self.third), client=self._other_department_client())
+        before = self.client.get(reverse('dashboard'))
+        token = WelderVerification.objects.get(welder=self.welder).token
+        url = reverse('verify_admission', args=[token])
+        anonymous = Client()
+        self.assertContains(anonymous.get(url), '>Допущен<')
+
+        first.refresh_from_db()
+        self.review(first, 'rejected', 'Требуется повторная проверка')
+        self.assertContains(anonymous.get(url), '>Не допущен<')
+        after = self.client.get(reverse('dashboard'))
+        self.assertEqual(after.context['verification_url'], before.context['verification_url'])
+        self.assertEqual(after.context['verification_qr'], before.context['verification_qr'])
+
+    def test_public_status_requires_all_requirements_and_at_least_one(self):
+        self.review(self.upload_document(self.first))
+        token = WelderVerification.objects.get(welder=self.welder).token
+        url = reverse('verify_admission', args=[token])
+        anonymous = Client()
+        self.assertContains(anonymous.get(url), '>Не допущен<')
+        Requirement.objects.all().delete()
+        self.assertContains(anonymous.get(url), '>Не допущен<')
+
+    def test_public_verification_returns_404_for_unknown_token_and_user_id(self):
+        response = self.client.get(reverse('verify_admission', args=[uuid4()]))
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.client.get(f'/verify/{self.welder.pk}/').status_code, 404)
+
+    def test_revoked_welder_role_disables_public_verification(self):
+        token = WelderVerification.objects.create(welder=self.welder).token
+        self.welder.groups.clear()
+        self.assertEqual(Client().get(reverse('verify_admission', args=[token])).status_code, 404)
 
     def test_admin_status_change_preserves_upload_date_and_protects_approved_file(self):
         document = self.upload_document()

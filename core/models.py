@@ -1,7 +1,13 @@
+from uuid import uuid4
 
 from django.db import models
 from django.conf import settings
 from django.utils.crypto import salted_hmac
+
+
+class WelderVerification(models.Model):
+    welder = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    token = models.UUIDField(default=uuid4, unique=True, editable=False)
 
 
 class Department(models.Model):
@@ -86,8 +92,11 @@ class Document(models.Model):
 
     @property
     def review_version(self):
-        value = f'{self.pk}:{self.uploaded_at.isoformat()}:{self.file.name}'
-        return salted_hmac('core.document.review', value).hexdigest()
+        state = (
+            self.pk, self.uploaded_at.isoformat(), self.file.name,
+            self.status, self.reviewer_id, self.comment,
+        )
+        return salted_hmac('core.document.review', repr(state)).hexdigest()
 
     def __str__(self):
         return f'{self.welder} - {self.requirement}'

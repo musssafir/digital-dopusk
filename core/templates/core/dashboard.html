@@ -5,241 +5,330 @@
 
 {% block content %}
 
-<div class="app-card">
-
-    <h2 class="page-title">Личный кабинет</h2>
-
-    <p class="text-muted">
-        Пользователь: {{ user.username }} |
-        Роль: {{ role }}
-    </p>
+    <header class="mb-4">
+        <h1 class="page-title">Личный кабинет</h1>
+        <p class="text-muted mb-0">{{ role }}</p>
+    </header>
 
     {% if role == 'Сварщик' %}
 
         <!-- Общий статус допуска -->
-        <div class="app-card mb-4">
-
-            <h5 class="section-title">Статус допуска к работе</h5>
-
-            {% if is_admitted %}
-                <div class="alert alert-success">
-                    Допущен к работе
-                </div>
-            {% else %}
-                <div class="alert alert-danger">
-                    Не допущен к работе
-                </div>
-            {% endif %}
-
-            <p>
-                Подтверждено требований:
-                {{ approved_documents }} из {{ total_requirements }}
-            </p>
-
-            <div class="progress">
-                <div class="progress-bar"
-                     role="progressbar"
-                     style="width: {% widthratio approved_documents total_requirements 100 %}%">
-                </div>
+        <section class="app-card admission-card mb-4" aria-labelledby="admission-title">
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+                <h2 id="admission-title" class="section-title mb-0">Статус допуска к работе</h2>
+                {% if is_admitted %}
+                    <span class="status-badge status-approved">Допущен к работе</span>
+                {% else %}
+                    <span class="status-badge status-rejected">Не допущен к работе</span>
+                {% endif %}
             </div>
 
-        </div>
+            <p class="small text-muted mb-2">
+                Подтверждено требований: <strong>{{ approved_documents }} из {{ total_requirements }}</strong>
+            </p>
+            {% widthratio approved_documents total_requirements 100 as completion %}
+            <div class="progress" role="progressbar" aria-label="Выполнение требований"
+                 aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ completion|default:'0' }}"
+                 aria-valuetext="{{ approved_documents }} из {{ total_requirements }}">
+                <div class="progress-bar" style="width: {{ completion|default:'0' }}%"></div>
+            </div>
+
+        </section>
+
+        <section class="app-card mb-4 d-flex flex-wrap align-items-center gap-3" aria-labelledby="qr-title">
+            <img src="data:image/png;base64,{{ verification_qr }}" width="180" height="180"
+                 class="img-fluid border rounded" alt="QR-код для проверки допуска">
+            <div>
+                <h2 id="qr-title" class="section-title mb-2">Проверка допуска по QR-коду</h2>
+                <p class="text-muted small mb-3">Отсканируйте код, чтобы узнать актуальный статус допуска.</p>
+                <a href="{{ verification_url }}" class="btn btn-primary">Проверить допуск</a>
+            </div>
+        </section>
 
         <!-- Требования сварщика -->
-        <h5 class="section-title">Требования для допуска</h5>
+        <h2 class="section-title">Требования для допуска</h2>
 
-        {% for item in requirement_list %}
+        <div class="requirements-grid">
+            {% for item in requirement_list %}
 
-        <div class="requirement-card">
+            <article class="requirement-card">
 
-            <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
+                <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
 
-                <div>
-                    <h5 class="mb-2">{{ item.title }}</h5>
+                    <div>
+                        <h3 class="requirement-title mb-2">{{ item.title }}</h3>
 
-                    <p class="text-muted small mb-0">
-                        Ответственный отдел: {{ item.department }}
-                    </p>
+                        <p class="text-muted small mb-0">
+                            Ответственный отдел: {{ item.department }}
+                        </p>
+                    </div>
+
+                    {% if item.status_code == 'approved' %}
+                        <span class="status-badge status-approved">
+                            Подтверждён
+                        </span>
+
+                    {% elif item.status_code == 'pending' %}
+                        <span class="status-badge status-pending">
+                            На проверке
+                        </span>
+
+                    {% elif item.status_code == 'rejected' %}
+                        <span class="status-badge status-rejected">
+                            Отклонён
+                        </span>
+
+                    {% else %}
+                        <span class="status-badge status-empty">
+                            Не загружен
+                        </span>
+                    {% endif %}
+
                 </div>
 
-                {% if item.status_code == 'approved' %}
-                    <span class="status-badge status-approved">
-                        Подтверждён
-                    </span>
-
-                {% elif item.status_code == 'pending' %}
-                    <span class="status-badge status-pending">
-                        На проверке
-                    </span>
-
-                {% elif item.status_code == 'rejected' %}
-                    <span class="status-badge status-rejected">
-                        Отклонён
-                    </span>
-
-                {% else %}
-                    <span class="status-badge status-empty">
-                        Не загружен
-                    </span>
+                {% if item.comment %}
+                    <div class="alert alert-danger py-2">
+                        Причина отклонения: {{ item.comment }}
+                    </div>
                 {% endif %}
 
+                {% if item.document_name %}
+                    <div class="document-meta mb-3">
+                        <p class="small fw-semibold text-break mb-1">{{ item.document_name }}</p>
+                        <p class="small text-muted mb-2">
+                            Загружен <time datetime="{{ item.uploaded_at|date:'c' }}">{{ item.uploaded_at|date:"d.m.Y H:i" }}</time>
+                        </p>
+                        {% url 'download_document' item.document_id as document_url %}
+                        <div class="d-flex flex-wrap gap-2">
+                            <a href="{{ document_url }}?preview=1"
+                               class="btn btn-primary btn-sm"
+                               target="_blank" rel="noopener">
+                                Просмотреть документ
+                            </a>
+                            <a href="{{ document_url }}"
+                               class="btn btn-outline-primary btn-sm">
+                                Скачать документ
+                            </a>
+                        </div>
+                    </div>
+                {% endif %}
+
+                {% if item.status_code == 'approved' %}
+
+                    <p class="text-success small mb-0">
+                        Документ подтверждён. Изменение недоступно.
+                    </p>
+
+                {% else %}
+
+                    <form method="post"
+                          action="{% url 'upload_document' item.id %}"
+                          enctype="multipart/form-data"
+                          data-upload-form>
+
+                        {% csrf_token %}
+
+                        <label for="file-{{ item.id }}" class="form-label small">Файл PDF, JPG, JPEG или PNG</label>
+                        <input type="file"
+                               id="file-{{ item.id }}"
+                               name="file"
+                               class="form-control mb-3"
+                               accept=".pdf,.jpg,.jpeg,.png"
+                               required>
+
+                        <div class="bg-light border rounded p-2 mb-3" data-file-preview hidden>
+                            <p class="small text-break mb-2" aria-live="polite" data-file-name></p>
+                            <img class="img-thumbnail" style="max-height: 240px; object-fit: contain"
+                                 alt="Предпросмотр выбранного изображения" data-image-preview hidden>
+                            <div data-pdf-preview hidden>
+                                <object class="w-100" height="360" type="application/pdf"
+                                        aria-label="Предпросмотр выбранного PDF">
+                                    <p class="small mb-2">Встроенный просмотр PDF недоступен.</p>
+                                </object>
+                                <a class="small" target="_blank" rel="noopener">Открыть PDF отдельно</a>
+                            </div>
+                        </div>
+
+                        <button type="submit" class="btn btn-primary">
+
+                            {% if item.status_code == 'empty' %}
+                                Отправить на проверку
+                            {% elif item.status_code == 'rejected' %}
+                                Загрузить исправленный файл
+                            {% else %}
+                                Заменить файл
+                            {% endif %}
+
+                        </button>
+
+                    </form>
+
+                {% endif %}
+
+            </article>
+
+            {% empty %}
+
+            <div class="app-card grid-full-width">
+                <p class="text-muted mb-0">
+                    Требования отсутствуют
+                </p>
             </div>
 
-            {% if item.comment %}
-                <div class="alert alert-danger py-2">
-                    Причина отклонения: {{ item.comment }}
-                </div>
-            {% endif %}
-
-            {% if item.document_id %}
-                <div class="mb-3">
-                    <a href="{% url 'download_document' item.document_id %}"
-                       class="btn btn-outline-primary btn-sm">
-                        Скачать документ
-                    </a>
-                </div>
-            {% endif %}
-
-            {% if item.status_code == 'approved' %}
-
-                <p class="text-success small mb-0">
-                    Документ подтверждён. Изменение недоступно.
-                </p>
-
-            {% else %}
-
-                <form method="post"
-                      action="{% url 'upload_document' item.id %}"
-                      enctype="multipart/form-data">
-
-                    {% csrf_token %}
-
-                    <input type="file"
-                           name="file"
-                           class="form-control mb-3"
-                           accept=".pdf,.jpg,.jpeg,.png"
-                           required>
-
-                    <button type="submit" class="btn btn-primary">
-
-                        {% if item.status_code == 'empty' %}
-                            Отправить на проверку
-                        {% elif item.status_code == 'rejected' %}
-                            Загрузить исправленный файл
-                        {% else %}
-                            Заменить файл
-                        {% endif %}
-
-                    </button>
-
-                </form>
-
-            {% endif %}
-
+            {% endfor %}
         </div>
 
-        {% empty %}
+        <script>
+            document.querySelectorAll('[data-upload-form]').forEach((form) => {
+                const input = form.querySelector('input[type="file"]');
+                const preview = form.querySelector('[data-file-preview]');
+                const fileName = form.querySelector('[data-file-name]');
+                const image = form.querySelector('[data-image-preview]');
+                const pdf = form.querySelector('[data-pdf-preview]');
+                const viewer = pdf.querySelector('object');
+                const pdfLink = pdf.querySelector('a');
+                const types = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png' };
+                let previewUrl;
 
-        <div class="app-card">
-            <p class="text-muted mb-0">
-                Требования отсутствуют
-            </p>
-        </div>
+                input.addEventListener('change', () => {
+                    if (previewUrl) {
+                        URL.revokeObjectURL(previewUrl);
+                        previewUrl = undefined;
+                    }
+                    image.hidden = true;
+                    image.removeAttribute('src');
+                    pdf.hidden = true;
+                    viewer.removeAttribute('data');
+                    pdfLink.removeAttribute('href');
 
-        {% endfor %}
+                    const file = input.files[0];
+                    preview.hidden = !file;
+                    fileName.textContent = file ? file.name : '';
+                    if (!file) return;
 
+                    const extension = file.name.match(/\.(pdf|jpe?g|png)$/i);
+                    if (!extension) return;
+
+                    const type = types[extension[1].toLowerCase()];
+                    previewUrl = URL.createObjectURL(new Blob([file], { type }));
+                    if (type === 'application/pdf') {
+                        viewer.data = previewUrl;
+                        pdfLink.href = previewUrl;
+                        pdf.hidden = false;
+                    } else {
+                        image.src = previewUrl;
+                        image.hidden = false;
+                    }
+                });
+            });
+        </script>
 
     {% elif role == 'Сотрудник отдела' %}
 
         <!-- Документы сотрудника отдела -->
-        <h5 class="section-title">Документы на проверку</h5>
+        <section aria-labelledby="documents-title">
+            <h2 id="documents-title" class="section-title">Документы отдела</h2>
+            <nav class="status-filters mb-3" aria-label="Фильтр документов по статусу">
+                {% for status in document_statuses %}
+                    <a href="{% url 'dashboard' %}?status={{ status.code }}"
+                       class="status-filter status-{{ status.code }}{% if selected_status == status.code %} is-selected{% endif %}"
+                       {% if selected_status == status.code %}aria-current="page"{% endif %}>
+                        <span>{{ status.label }}</span><strong>{{ status.count }}</strong>
+                    </a>
+                {% endfor %}
+                <a href="{% url 'dashboard' %}"
+                   class="status-filter status-empty{% if not selected_status %} is-selected{% endif %}"
+                   {% if not selected_status %}aria-current="page"{% endif %}>Все документы</a>
+            </nav>
+            <p class="small text-muted d-md-none mb-2">Таблицу можно прокрутить по горизонтали.</p>
+            <div class="app-card document-table-frame">
+                <div class="table-responsive" tabindex="0" role="region" aria-labelledby="documents-title">
+                    <table class="table document-table mb-0">
 
-        <div class="table-responsive">
-            <table class="table table-bordered">
+                        <thead>
+                            <tr>
+                                <th scope="col">Сварщик</th>
+                                <th scope="col">Требование</th>
+                                <th scope="col">Статус</th>
+                                <th scope="col">Дата загрузки</th>
+                                <th scope="col">Файл</th>
+                                <th scope="col">Решение</th>
+                            </tr>
+                        </thead>
 
-                <thead>
-                    <tr>
-                        <th>Сварщик</th>
-                        <th>Требование</th>
-                        <th>Статус</th>
-                        <th>Дата загрузки</th>
-                        <th>Файл</th>
-                        <th>Проверка</th>
-                    </tr>
-                </thead>
+                        <tbody>
+                            {% for document in department_documents %}
+                            <tr>
+                                <td>{{ document.welder.username }}</td>
 
-                <tbody>
-                    {% for document in department_documents %}
-                    <tr>
-                        <td>{{ document.welder.username }}</td>
+                                <td>{{ document.requirement.title }}</td>
 
-                        <td>{{ document.requirement.title }}</td>
+                                <td><span class="status-badge status-{{ document.status }}">{{ document.get_status_display }}</span></td>
 
-                        <td>{{ document.get_status_display }}</td>
+                                <td>
+                                    <time class="text-nowrap" datetime="{{ document.uploaded_at|date:'c' }}">{{ document.uploaded_at|date:"d.m.Y H:i" }}</time>
+                                </td>
 
-                        <td>
-                            {{ document.uploaded_at|date:"d.m.Y H:i" }}
-                        </td>
+                                <td>
+                                    {% url 'download_document' document.id as document_url %}
+                                    <div class="d-flex flex-wrap gap-2">
+                                        <a href="{{ document_url }}?preview=1" class="btn btn-primary btn-sm"
+                                           target="_blank" rel="noopener">Просмотреть</a>
+                                        <a href="{{ document_url }}" class="btn btn-outline-primary btn-sm">Скачать</a>
+                                    </div>
+                                </td>
 
-                        <td>
-                            <a href="{% url 'download_document' document.id %}"
-                               class="btn btn-outline-primary btn-sm">
-                                Скачать
-                            </a>
-                        </td>
+                                <td>
+                                    <details>
+                                        <summary class="review-toggle small">
+                                            {% if document.status == 'pending' %}Принять решение{% else %}Изменить решение{% endif %}
+                                        </summary>
+                                        <form class="mt-2 position-relative" method="post"
+                                              action="{% url 'review_document' document.id %}">
 
-                        <td>
-                            {% if document.status == 'pending' %}
+                                            {% csrf_token %}
+                                            <input type="hidden" name="version" value="{{ document.review_version }}">
 
-                                <form method="post"
-                                      action="{% url 'review_document' document.id %}">
+                                            <label class="visually-hidden" for="decision-{{ document.id }}">Решение</label>
+                                            <select id="decision-{{ document.id }}" name="decision"
+                                                    class="form-select form-select-sm mb-2" required>
+                                                {% if document.status == 'pending' %}
+                                                    <option value="" selected>Выберите решение</option>
+                                                {% endif %}
+                                                <option value="approved"{% if document.status == 'approved' %} selected{% endif %}>Подтверждён</option>
+                                                <option value="rejected"{% if document.status == 'rejected' %} selected{% endif %}>Отклонён</option>
+                                            </select>
 
-                                    {% csrf_token %}
-                                    <input type="hidden" name="version" value="{{ document.review_version }}">
+                                            <label for="comment-{{ document.id }}" class="form-label small mb-1">
+                                                Комментарий (обязателен при отклонении)
+                                            </label>
+                                            <textarea id="comment-{{ document.id }}" name="comment"
+                                                      class="form-control form-control-sm mb-2"
+                                                      rows="2">{{ document.comment }}</textarea>
 
-                                    <button type="submit"
-                                            name="decision"
-                                            value="approved"
-                                            class="btn btn-success btn-sm mb-2">
-                                        Подтвердить
-                                    </button>
+                                            <button type="submit" class="btn btn-primary btn-sm">
+                                                Сохранить решение
+                                            </button>
 
-                                    <textarea name="comment"
-                                              class="form-control form-control-sm mb-2"
-                                              placeholder="Причина отклонения"
-                                              rows="2"></textarea>
+                                        </form>
+                                    </details>
+                                </td>
+                            </tr>
 
-                                    <button type="submit"
-                                            name="decision"
-                                            value="rejected"
-                                            class="btn btn-danger btn-sm">
-                                        Отклонить
-                                    </button>
+                            {% empty %}
+                            <tr>
+                                <td colspan="6" class="text-center text-muted py-4">
+                                    {% if selected_status %}Документов с этим статусом нет{% else %}Документов пока нет{% endif %}
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
 
-                                </form>
-
-                            {% else %}
-                                <span class="text-muted">
-                                    Проверено
-                                </span>
-                            {% endif %}
-                        </td>
-                    </tr>
-
-                    {% empty %}
-                    <tr>
-                        <td colspan="6" class="text-center">
-                            Документов пока нет
-                        </td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-
-            </table>
-        </div>
+                    </table>
+                </div>
+            </div>
+        </section>
 
     {% endif %}
-
-</div>
 
 {% endblock %}

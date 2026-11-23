@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/3.2/ref/settings/
 """
 
+import os
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -25,7 +26,10 @@ SECRET_KEY = 'django-insecure-yykv2bpfr$1m4k%bar1we&rlkf+m5+hgf1l763y$a#jugf8^yn
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = []
+LAN_HOST = os.environ.get('DIGITAL_DOPUSK_LAN_HOST', '').strip()
+ALLOWED_HOSTS = ['localhost', '127.0.0.1', '[::1]']
+if LAN_HOST:
+    ALLOWED_HOSTS.append(LAN_HOST)
 
 
 # Application definition
