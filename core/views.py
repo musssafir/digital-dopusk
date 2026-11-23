@@ -39,6 +39,8 @@ def dashboard(request):
                 'department': requirement.department.name,
                 'status': document.get_status_display()
                 if document else 'Не загружен',
+                'status_code': document.status if document else 'empty',
+                'document_id': document.id if document else None,
                 'comment': document.comment
                 if document and document.status == 'rejected'
                 else '',
@@ -105,6 +107,18 @@ def upload_document(request, requirement_id):
         Requirement,
         id=requirement_id
     )
+
+    # Запрещаем замену подтверждённого документа
+    if Document.objects.filter(
+        welder=request.user,
+        requirement=requirement,
+        status='approved'
+    ).exists():
+        messages.error(
+            request,
+            'Подтверждённый документ нельзя заменить'
+        )
+        return redirect('dashboard')
 
     # Получаем загруженный файл
     uploaded_file = request.FILES.get('file')
