@@ -1,6 +1,7 @@
 
 from django.db import models
 from django.conf import settings
+from django.utils.crypto import salted_hmac
 
 
 class Department(models.Model):
@@ -82,6 +83,11 @@ class Document(models.Model):
 
     class Meta:
         unique_together = ('welder', 'requirement')
+
+    @property
+    def review_version(self):
+        value = f'{self.pk}:{self.uploaded_at.isoformat()}:{self.file.name}'
+        return salted_hmac('core.document.review', value).hexdigest()
 
     def __str__(self):
         return f'{self.welder} - {self.requirement}'

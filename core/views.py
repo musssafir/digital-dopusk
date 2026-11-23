@@ -1,13 +1,25 @@
-from django.contrib.auth.decorators import login_required
-from django.http import HttpResponseForbidden
-from django.shortcuts import redirect, render
+from uuid import uuid4
 
 from django.contrib import messages
-from django.shortcuts import get_object_or_404
-from django.views.decorators.http import require_POST
-from django.http import FileResponse, Http404
-from django.views.decorators.http import require_GET
-from .models import Department, Requirement, Document
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
+from django.db import DatabaseError
+from django.http import FileResponse, Http404, HttpResponseForbidden
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.utils.crypto import constant_time_compare
+from django.views.decorators.http import require_GET, require_POST
+
+from .models import Department, Document, Requirement
+from .validators import validate_document_file
+
+
+def is_department_employee(user, department_id):
+    return (
+        user.groups.filter(name='Сотрудники отделов').exists()
+        and Department.objects.filter(pk=department_id, employee=user).exists()
+    )
+
 
 @login_required
 def dashboard(request):
@@ -20,7 +32,7 @@ def dashboard(request):
     if user.groups.filter(name='Сварщики').exists():
         role = 'Сварщик'
 
-        requirements = Requirement.objects.all()
+        requirements = Requirement.objects.select_related('department')
         documents = Document.objects.filter(welder=user)
 
         document_map = {
@@ -47,13 +59,10 @@ def dashboard(request):
             })
 
         # Автоматическое определение допуска
-        total_requirements = requirements.count()
-
-        approved_documents = Document.objects.filter(
-            welder=user,
-            status='approved',
-            requirement__in=requirements
-        ).count()
+        total_requirements = len(requirement_list)
+        approved_documents = sum(
+            item['status_code'] == 'approved' for item in requirement_list
+        )
 
         is_admitted = (
                 total_requirements > 0
@@ -70,10 +79,8 @@ def dashboard(request):
     ):
         role = 'Сотрудник отдела'
 
-        department = Department.objects.get(employee=user)
-
         department_documents = Document.objects.filter(
-            requirement__department=department
+            requirement__department__employee=user
         ).select_related('welder', 'requirement')
 
 
@@ -98,58 +105,52 @@ def dashboard(request):
 @login_required
 @require_POST
 def upload_document(request, requirement_id):
-    # Проверяем роль пользователя
     if not request.user.groups.filter(name='Сварщики').exists():
         return HttpResponseForbidden('Доступ запрещён')
 
-    # Получаем требование
-    requirement = get_object_or_404(
-        Requirement,
-        id=requirement_id
-    )
-
-    # Запрещаем замену подтверждённого документа
-    if Document.objects.filter(
-        welder=request.user,
-        requirement=requirement,
-        status='approved'
-    ).exists():
-        messages.error(
-            request,
-            'Подтверждённый документ нельзя заменить'
-        )
+    requirement = get_object_or_404(Requirement, pk=requirement_id)
+    documents = Document.objects.filter(welder=request.user, requirement=requirement)
+    if documents.filter(status='approved').exists():
+        messages.error(request, 'Подтверждённый документ нельзя заменить')
         return redirect('dashboard')
 
-    # Получаем загруженный файл
     uploaded_file = request.FILES.get('file')
-
     if not uploaded_file:
         messages.error(request, 'Выберите файл')
         return redirect('dashboard')
 
-    # Проверяем формат файла
-    allowed_extensions = ('.pdf', '.jpg', '.jpeg', '.png')
-
-    if not uploaded_file.name.lower().endswith(allowed_extensions):
-        messages.error(request, 'Допустимы только PDF, JPG и PNG')
+    try:
+        validate_document_file(uploaded_file)
+    except ValidationError as error:
+        messages.error(request, error.message)
         return redirect('dashboard')
 
-    # Проверяем размер файла (до 5 МБ)
-    if uploaded_file.size > 5 * 1024 * 1024:
-        messages.error(request, 'Размер файла не должен превышать 5 МБ')
-        return redirect('dashboard')
+    upload = Document()
+    upload.file.save(f'{uuid4().hex}/{uploaded_file.name}', uploaded_file, save=False)
+    try:
+        _, created = Document.objects.get_or_create(
+            welder=request.user,
+            requirement=requirement,
+            defaults={'file': upload.file.name},
+        )
+        # SQLite проверяет статус в том же UPDATE, который записывает файл.
+        accepted = created or (
+            documents.filter(status__in=('pending', 'rejected')).update(
+                file=upload.file.name,
+                status='pending',
+                reviewer=None,
+                comment='',
+                uploaded_at=timezone.now(),
+            )
+        )
+    except DatabaseError:
+        upload.file.delete(save=False)
+        raise
 
-    # Создаём или обновляем документ
-    Document.objects.update_or_create(
-        welder=request.user,
-        requirement=requirement,
-        defaults={
-            'file': uploaded_file,
-            'status': 'pending',
-            'reviewer': None,
-            'comment': '',
-        }
-    )
+    if not accepted:
+        upload.file.delete(save=False)
+        messages.error(request, 'Подтверждённый документ нельзя заменить')
+        return redirect('dashboard')
 
     messages.success(request, 'Документ отправлен на проверку')
 
@@ -165,17 +166,11 @@ def download_document(request, document_id):
     # Проверяем права доступа
     is_admin = user.is_superuser
 
-    is_owner = document.welder_id == user.id
-
-    is_employee = (
-        user.groups.filter(
-            name='Сотрудники отделов'
-        ).exists()
-        and Department.objects.filter(
-            employee=user,
-            id=document.requirement.department_id
-        ).exists()
+    is_owner = (
+        document.welder_id == user.id
+        and user.groups.filter(name='Сварщики').exists()
     )
+    is_employee = is_department_employee(user, document.requirement.department_id)
 
     if not (is_admin or is_owner or is_employee):
         return HttpResponseForbidden('Доступ запрещён')
@@ -200,48 +195,38 @@ def review_document(request, document_id):
     document = get_object_or_404(Document, id=document_id)
     user = request.user
 
-    # Проверяем права сотрудника
-    is_employee = (
-        user.groups.filter(
-            name='Сотрудники отделов'
-        ).exists()
-        and Department.objects.filter(
-            employee=user,
-            id=document.requirement.department_id
-        ).exists()
-    )
-
-    if not (user.is_superuser or is_employee):
+    if not (user.is_superuser or is_department_employee(user, document.requirement.department_id)):
         return HttpResponseForbidden('Доступ запрещён')
 
-    # Проверяем текущий статус
-    if document.status != 'pending':
-        messages.error(request, 'Документ уже проверен')
+    if not constant_time_compare(request.POST.get('version', ''), document.review_version):
+        messages.error(request, 'Файл изменился. Скачайте актуальную версию перед проверкой')
         return redirect('dashboard')
 
     decision = request.POST.get('decision')
     comment = request.POST.get('comment', '').strip()
 
     if decision == 'approved':
-        document.status = 'approved'
-        document.comment = ''
-        messages.success(request, 'Документ подтверждён')
-
+        comment = ''
+        success_message = 'Документ подтверждён'
     elif decision == 'rejected':
         if not comment:
             messages.error(request, 'Укажите причину отклонения')
             return redirect('dashboard')
-
-        document.status = 'rejected'
-        document.comment = comment
-        messages.success(request, 'Документ отклонён')
-
+        success_message = 'Документ отклонён'
     else:
         messages.error(request, 'Неверное действие')
         return redirect('dashboard')
 
-    # Сохраняем результат проверки
-    document.reviewer = user
-    document.save()
+    reviewed = Document.objects.filter(
+        pk=document.pk,
+        status='pending',
+        uploaded_at=document.uploaded_at,
+        file=document.file.name,
+    ).update(status=decision, reviewer=user, comment=comment)
+
+    if reviewed:
+        messages.success(request, success_message)
+    else:
+        messages.error(request, 'Документ изменился или уже проверен. Обновите список')
 
     return redirect('dashboard')

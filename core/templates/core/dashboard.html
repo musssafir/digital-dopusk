@@ -195,6 +195,7 @@
                                       action="{% url 'review_document' document.id %}">
 
                                     {% csrf_token %}
+                                    <input type="hidden" name="version" value="{{ document.review_version }}">
 
                                     <button type="submit"
                                             name="decision"
