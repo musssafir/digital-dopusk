@@ -4,8 +4,10 @@ from django.contrib.auth import views as auth_views
 from django.urls import path
 
 from core import views
+from core.admin import admission_summary
 
 urlpatterns = [
+    path('admin/admissions/', admin.site.admin_view(admission_summary), name='admin_admission_summary'),
     path('admin/', admin.site.urls),
 
     path(

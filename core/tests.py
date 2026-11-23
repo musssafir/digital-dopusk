@@ -640,6 +640,80 @@ class DocumentWorkflowTests(TestCase):
         self.welder.groups.clear()
         self.assertEqual(Client().get(reverse('verify_admission', args=[token])).status_code, 404)
 
+    def test_superuser_can_open_summary_from_admin_index_and_filter_documents(self):
+        own_document = self.upload_document(self.first)
+        Document.objects.create(
+            welder=self.other_welder, requirement=self.first, file=own_document.file.name,
+        )
+        admin = Client()
+        admin.force_login(self.admin)
+        summary_url = reverse('admin_admission_summary')
+        self.assertContains(admin.get(reverse('admin:index')), f'href="{summary_url}"')
+        response = admin.get(summary_url)
+        self.assertContains(response, 'Сводка допусков')
+
+        documents_url = reverse('admin:core_document_changelist')
+        self.assertContains(response, f'href="{documents_url}?welder__id__exact={self.welder.pk}"')
+        details = admin.get(documents_url, {'welder__id__exact': self.welder.pk})
+        self.assertEqual(details.status_code, 200)
+        self.assertEqual(list(details.context['cl'].result_list), [own_document])
+
+    def test_admission_summary_is_restricted_to_superusers(self):
+        url = reverse('admin_admission_summary')
+        login = reverse('admin:login')
+        for client in (Client(), self.client, self.reviewer):
+            self.assertRedirects(client.get(url), f'{login}?next={url}')
+
+        staff = Client()
+        self.employee.is_staff = True
+        self.employee.save(update_fields=['is_staff'])
+        staff.force_login(self.employee)
+        self.assertEqual(staff.get(url).status_code, 403)
+        self.assertNotContains(staff.get(reverse('admin:index')), 'Сводка допусков')
+
+    def test_admission_summary_counts_approved_requirements_and_updates_after_review(self):
+        first = self.upload_document(self.first)
+        self.review(first)
+        self.review(self.upload_document(self.second))
+        third = self.upload_document(self.third)
+        admin = Client()
+        admin.force_login(self.admin)
+        url = reverse('admin_admission_summary')
+
+        incomplete = admin.get(url)
+        rows = {row['welder'].pk: row for row in incomplete.context['rows']}
+        self.assertEqual(set(rows), {self.welder.pk, self.other_welder.pk})
+        self.assertEqual(rows[self.welder.pk]['approved_documents'], 2)
+        self.assertEqual(rows[self.welder.pk]['total_requirements'], 3)
+        self.assertFalse(rows[self.welder.pk]['is_admitted'])
+        self.assertEqual(rows[self.other_welder.pk]['approved_documents'], 0)
+        self.assertEqual(incomplete.context['not_admitted_count'], 2)
+
+        self.review(third, client=self._other_department_client())
+        self.assertEqual(admin.get(url).context['admitted_count'], 1)
+
+        first.refresh_from_db()
+        self.review(first, 'rejected', 'Повторная проверка')
+        updated = admin.get(url)
+        self.assertEqual(updated.context['admitted_count'], 0)
+        self.assertEqual(updated.context['not_admitted_count'], 2)
+
+    def test_admission_summary_without_requirements_and_with_username_search(self):
+        Requirement.objects.all().delete()
+        self.other_welder.username = 'ДругойСварщик'
+        self.other_welder.save(update_fields=['username'])
+        admin = Client()
+        admin.force_login(self.admin)
+        url = reverse('admin_admission_summary')
+        response = admin.get(url, {'q': '  СВАРЩИК  '})
+        rows = response.context['rows']
+        self.assertEqual([row['welder'] for row in rows], [self.other_welder])
+        self.assertEqual(rows[0]['total_requirements'], 0)
+        self.assertFalse(rows[0]['is_admitted'])
+        self.assertEqual(response.context['not_admitted_count'], 2)
+        self.assertContains(response, 'Не допущен')
+        self.assertContains(admin.get(url, {'q': 'unknown'}), 'Сварщики с таким именем не найдены')
+
     def test_admin_status_change_preserves_upload_date_and_protects_approved_file(self):
         document = self.upload_document()
         admin = Client()

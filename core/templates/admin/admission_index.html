@@ -1,0 +1,8 @@
+{% extends 'admin/index.html' %}
+
+{% block content %}
+    {% if user.is_superuser %}
+        <p><a class="button" href="{% url 'admin_admission_summary' %}">Сводка допусков</a></p>
+    {% endif %}
+    {{ block.super }}
+{% endblock %}

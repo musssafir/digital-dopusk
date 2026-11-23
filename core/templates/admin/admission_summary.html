@@ -1,0 +1,80 @@
+{% extends 'admin/base_site.html' %}
+
+{% block extrastyle %}
+    {{ block.super }}
+    <style>
+        .admission-summary-table { width: 100%; }
+        .admission-summary-scroll { overflow-x: auto; }
+        .admission-summary-status {
+            display: inline-block;
+            padding: .25rem .5rem;
+            border-radius: .35rem;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+        .admission-summary-approved { color: #166534; background: #DCFCE7; }
+        .admission-summary-denied { color: #991B1B; background: #FEE2E2; }
+        .admission-summary-search { margin-bottom: 1rem; }
+    </style>
+{% endblock %}
+
+{% block breadcrumbs %}
+    <div class="breadcrumbs">
+        <a href="{% url 'admin:index' %}">Административная панель</a> &rsaquo; {{ title }}
+    </div>
+{% endblock %}
+
+{% block content %}
+    <div id="content-main">
+        <p>
+            <span class="admission-summary-status admission-summary-approved">Допущено: {{ admitted_count }}</span>
+            <span class="admission-summary-status admission-summary-denied">Не допущено: {{ not_admitted_count }}</span>
+        </p>
+        <form method="get" class="admission-summary-search" role="search">
+            <label for="welder-search">Имя пользователя</label>
+            <input id="welder-search" type="search" name="q" value="{{ query }}">
+            <button type="submit" class="button">Найти</button>
+            {% if query %}<a href="{% url 'admin_admission_summary' %}">Сбросить поиск</a>{% endif %}
+        </form>
+        <div class="module admission-summary-scroll">
+            <table class="admission-summary-table" aria-label="Допуски сварщиков">
+                <thead>
+                    <tr>
+                        <th scope="col">Имя пользователя</th>
+                        <th scope="col">Подтверждено</th>
+                        <th scope="col">Всего требований</th>
+                        <th scope="col">Статус допуска</th>
+                        <th scope="col">Документы</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in rows %}
+                        <tr>
+                            <th scope="row">{{ row.welder.username }}</th>
+                            <td>{{ row.approved_documents }}</td>
+                            <td>{{ row.total_requirements }}</td>
+                            <td>
+                                {% if row.is_admitted %}
+                                    <span class="admission-summary-status admission-summary-approved">Допущен</span>
+                                {% else %}
+                                    <span class="admission-summary-status admission-summary-denied">Не допущен</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                <a href="{% url 'admin:core_document_changelist' %}?welder__id__exact={{ row.welder.pk }}">
+                                    Документы
+                                </a>
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="5">
+                                {% if query %}Сварщики с таким именем не найдены.{% else %}Сварщиков пока нет.{% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+{% endblock %}

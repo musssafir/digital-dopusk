@@ -7,10 +7,11 @@ import qrcode
 from qrcode.image.pure import PyPNGImage
 
 from django.contrib import messages
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError
-from django.db.models import Count, Q
+from django.db.models import Count
 from django.http import FileResponse, Http404, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -20,6 +21,7 @@ from django.utils.crypto import constant_time_compare
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
+from .admission import admission_rows
 from .models import Department, Document, Requirement, WelderVerification
 from .validators import validate_document_file
 
@@ -32,15 +34,10 @@ def is_department_employee(user, department_id):
 
 
 def admission_progress(welder_id):
-    counts = Requirement.objects.aggregate(
-        total=Count('pk', distinct=True),
-        approved=Count('pk', filter=Q(document__welder_id=welder_id, document__status='approved')),
-    )
-    return {
-        'total_requirements': counts['total'],
-        'approved_documents': counts['approved'],
-        'is_admitted': counts['total'] > 0 and counts['approved'] == counts['total'],
-    }
+    rows = admission_rows(get_user_model().objects.filter(pk=welder_id))
+    if not rows:
+        raise Http404('Сварщик не найден')
+    return rows[0]
 
 
 @login_required
